@@ -1,0 +1,845 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Allerta Savona" />
+  <title>Monitor Allerta Meteo &amp; Campus UniGe Savona</title>
+
+  <!-- Font Inter per leggibilita moderna -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet" />
+
+  <!-- Tailwind CSS e Chart.js -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+
+  <script>
+    tailwind.config = {
+      darkMode: "class",
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ["Inter", "sans-serif"]
+          },
+          colors: {
+            unige: {
+              navy: "#002855",
+              blue: "#004A8F",
+              sky: "#0284C7"
+            }
+          }
+        }
+      }
+    };
+  </script>
+
+  <style>
+    /* Sfondo sfumato adattivo e superfici glassmorphism */
+    .glass-surface {
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+    }
+    .app-bg {
+      background-color: #eef2f7;
+      background-image:
+        radial-gradient(at 8% 8%, rgba(2, 132, 199, 0.16) 0px, transparent 48%),
+        radial-gradient(at 92% 12%, rgba(0, 74, 143, 0.14) 0px, transparent 50%),
+        radial-gradient(at 50% 100%, rgba(16, 185, 129, 0.08) 0px, transparent 55%);
+    }
+    html.dark .app-bg {
+      background-color: #060b14;
+      background-image:
+        radial-gradient(at 10% 10%, rgba(56, 189, 248, 0.15) 0px, transparent 48%),
+        radial-gradient(at 90% 10%, rgba(30, 64, 175, 0.22) 0px, transparent 52%),
+        radial-gradient(at 50% 100%, rgba(15, 23, 42, 0.92) 0px, transparent 60%);
+    }
+    @keyframes pulseAlert {
+      0%, 100% { box-shadow: 0 0 0 0 rgba(220, 38, 38, 0.35); }
+      50% { box-shadow: 0 0 0 10px rgba(220, 38, 38, 0); }
+    }
+    .alert-pulse {
+      animation: pulseAlert 2.4s infinite;
+    }
+  </style>
+</head>
+<body class="app-bg font-sans text-slate-900 dark:text-slate-100 min-h-screen transition-colors duration-300">
+  <div class="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+
+    <!-- Avviso non bloccante in-app (sostituisce alert()) -->
+    <div id="inAppNotice" class="hidden rounded-2xl px-4 py-3 text-sm font-semibold border shadow-md flex items-center justify-between gap-3 bg-white/95 dark:bg-slate-900/95 border-sky-300 dark:border-sky-700 text-slate-800 dark:text-slate-100">
+      <span id="inAppNoticeText"></span>
+      <button type="button" onclick="hideInAppNotice()" class="text-xs px-2.5 py-1 rounded-lg bg-slate-200/80 dark:bg-slate-800 hover:opacity-80 cursor-pointer">
+        Chiudi
+      </button>
+    </div>
+
+    <!-- Header principale con controlli tema, notifiche e aggiornamento dati -->
+    <header class="glass-surface bg-white/80 dark:bg-slate-900/80 border border-slate-200/80 dark:border-slate-800 rounded-3xl p-5 sm:p-6 shadow-xl flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+      <div class="space-y-1">
+        <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-bold bg-sky-100 dark:bg-sky-950 text-sky-800 dark:text-sky-300 border border-sky-200 dark:border-sky-800">
+          <span>SAVONA • ZONA B</span>
+          <span>•</span>
+          <span>44.3052°N, 8.4810°E</span>
+        </div>
+        <h1 class="text-xl sm:text-2xl font-black tracking-tight text-slate-900 dark:text-white">
+          Monitor Allerta Meteo &amp; Campus UniGe Savona
+        </h1>
+        <p class="text-xs sm:text-sm text-slate-600 dark:text-slate-400">
+          Dati meteorologici Open-Meteo fino a 10 giorni e verifica protocollo Campus UniGe di Savona.
+        </p>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2.5">
+        <button type="button" id="btnRefresh" onclick="fetchSavonaWeather(false)"
+          class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold bg-unige-sky hover:bg-sky-700 text-white shadow-md transition cursor-pointer">
+          <span id="refreshIcon">↻</span>
+          <span>Aggiorna dati</span>
+        </button>
+
+        <button type="button" id="btnNotif" onclick="handleNotificationPermission()"
+          class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-semibold bg-white/90 dark:bg-slate-800/90 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 transition cursor-pointer">
+          <span>🔔</span>
+          <span id="notifLabel">Notifiche</span>
+        </button>
+
+        <button type="button" id="btnTheme" onclick="toggleDarkMode()"
+          class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-semibold bg-white/90 dark:bg-slate-800/90 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 transition cursor-pointer">
+          <span id="themeIcon">🌙</span>
+          <span id="themeLabel">Modalità scura</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Banner automatico ad alta visibilita da Allerta Gialla in su -->
+    <section id="closureBanner" class="hidden rounded-3xl p-5 sm:p-6 border-2 shadow-2xl alert-pulse transition-all duration-300">
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div class="space-y-1.5">
+          <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-black uppercase tracking-wider bg-black/15">
+            <span id="bannerLevelBadge">ALLERTA GIALLA</span>
+            <span>•</span>
+            <span id="bannerDateText">Oggi</span>
+          </div>
+          <h2 id="bannerTitle" class="text-lg sm:text-2xl font-black tracking-tight">
+            AVVISO: IL CAMPUS UNIGE DI SAVONA È CHIUSO
+          </h2>
+          <p id="bannerDescription" class="text-xs sm:text-sm font-medium leading-relaxed opacity-95">
+            È attiva una criticità meteorologica pari o superiore all'Allerta Gialla per Savona (Zona B). Il Campus UniGe di Savona risulta chiuso.
+          </p>
+        </div>
+        <a href="https://allertaliguria.regione.liguria.it/" target="_blank" rel="noopener noreferrer"
+          class="shrink-0 inline-flex items-center justify-center px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold bg-black/25 hover:bg-black/35 transition text-center">
+          Bollettino Ufficiale ↗
+        </a>
+      </div>
+    </section>
+
+    <!-- Barra stato allerta corrente e pulsanti di simulazione -->
+    <section class="glass-surface bg-white/80 dark:bg-slate-900/80 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-4 sm:p-5 shadow-lg flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <div class="flex flex-wrap items-center gap-3">
+        <span id="alertStatusBadge" class="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full text-xs sm:text-sm font-extrabold bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300">
+          <span class="w-2.5 h-2.5 rounded-full bg-emerald-500"></span>
+          <span id="alertStatusText">STATO: IN CARICAMENTO</span>
+        </span>
+        <span id="lastUpdateText" class="text-xs font-medium text-slate-500 dark:text-slate-400">
+          Sincronizzazione con Open-Meteo...
+        </span>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2">
+        <span class="text-xs font-bold text-slate-500 dark:text-slate-400 mr-1">Simula giorno:</span>
+        <button type="button" onclick="simulateScenario('verde')"
+          class="px-3 py-1.5 rounded-xl text-xs font-bold bg-emerald-100 hover:bg-emerald-200 text-emerald-900 dark:bg-emerald-950 dark:hover:bg-emerald-900 dark:text-emerald-300 border border-emerald-300/70 dark:border-emerald-800 transition cursor-pointer">
+          Verde
+        </button>
+        <button type="button" onclick="simulateScenario('gialla')"
+          class="px-3 py-1.5 rounded-xl text-xs font-bold bg-amber-100 hover:bg-amber-200 text-amber-950 dark:bg-amber-950 dark:hover:bg-amber-900 dark:text-amber-300 border border-amber-300/80 dark:border-amber-700 transition cursor-pointer">
+          Gialla
+        </button>
+        <button type="button" onclick="simulateScenario('arancione')"
+          class="px-3 py-1.5 rounded-xl text-xs font-bold bg-orange-100 hover:bg-orange-200 text-orange-950 dark:bg-orange-950 dark:hover:bg-orange-900 dark:text-orange-300 border border-orange-300/80 dark:border-orange-700 transition cursor-pointer">
+          Arancione
+        </button>
+        <button type="button" onclick="simulateScenario('rossa')"
+          class="px-3 py-1.5 rounded-xl text-xs font-bold bg-red-100 hover:bg-red-200 text-red-950 dark:bg-red-950 dark:hover:bg-red-900 dark:text-red-300 border border-red-300/80 dark:border-red-800 transition cursor-pointer">
+          Rossa
+        </button>
+      </div>
+    </section>
+
+    <!-- 5 KPI Cards -->
+    <section aria-label="Indicatori meteorologici e stato Campus" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+      <!-- KPI 1: Pioggia 24h e max oraria -->
+      <div class="glass-surface bg-white/80 dark:bg-slate-900/80 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-4 shadow-md">
+        <div class="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">Pioggia 24h</div>
+        <div id="kpiRainSum" class="text-2xl font-black mt-1.5 text-slate-900 dark:text-white">-- mm</div>
+        <div id="kpiRainHourly" class="text-xs text-slate-500 dark:text-slate-400 mt-1">Max oraria: -- mm/h</div>
+      </div>
+
+      <!-- KPI 2: Probabilita precipitazioni e temperature -->
+      <div class="glass-surface bg-white/80 dark:bg-slate-900/80 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-4 shadow-md">
+        <div class="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">Prob. Precipitazioni</div>
+        <div id="kpiPrecipProb" class="text-2xl font-black mt-1.5 text-slate-900 dark:text-white">-- %</div>
+        <div id="kpiTemps" class="text-xs text-slate-500 dark:text-slate-400 mt-1">Min --° / Max --°</div>
+      </div>
+
+      <!-- KPI 3: Vento e raffiche -->
+      <div class="glass-surface bg-white/80 dark:bg-slate-900/80 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-4 shadow-md">
+        <div class="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">Vento &amp; Raffiche</div>
+        <div id="kpiWindMax" class="text-2xl font-black mt-1.5 text-slate-900 dark:text-white">-- km/h</div>
+        <div id="kpiGustMax" class="text-xs text-slate-500 dark:text-slate-400 mt-1">Raffiche max: -- km/h</div>
+      </div>
+
+      <!-- KPI 4: Umidita e pressione -->
+      <div class="glass-surface bg-white/80 dark:bg-slate-900/80 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-4 shadow-md">
+        <div class="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">Umidità &amp; Pressione</div>
+        <div id="kpiHumidity" class="text-2xl font-black mt-1.5 text-slate-900 dark:text-white">-- %</div>
+        <div id="kpiPressure" class="text-xs text-slate-500 dark:text-slate-400 mt-1">Pressione: -- hPa</div>
+      </div>
+
+      <!-- KPI 5: Stato Campus UniGe Savona -->
+      <div class="glass-surface bg-white/80 dark:bg-slate-900/80 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-4 shadow-md sm:col-span-2 lg:col-span-1">
+        <div class="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">Campus UniGe Savona</div>
+        <div id="kpiCampusStatus" class="text-2xl font-black mt-1.5 text-emerald-600 dark:text-emerald-400">--</div>
+        <div id="kpiCampusNote" class="text-xs text-slate-500 dark:text-slate-400 mt-1">Chiuso da Allerta Gialla</div>
+      </div>
+    </section>
+
+    <!-- Selettore orizzonte 3 / 7 / 10 giorni con calendario cliccabile -->
+    <section class="glass-surface bg-white/80 dark:bg-slate-900/80 border border-slate-200/80 dark:border-slate-800 rounded-3xl p-5 sm:p-6 shadow-xl space-y-4">
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <h2 class="text-base sm:text-lg font-extrabold text-slate-900 dark:text-white">
+            Calendario Previsioni Savona
+          </h2>
+          <p class="text-xs text-slate-500 dark:text-slate-400">
+            Seleziona un giorno per aggiornare KPI, probabilità e stato del Campus UniGe.
+          </p>
+        </div>
+
+        <div class="inline-flex p-1 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 self-start sm:self-auto">
+          <button type="button" id="horizon-3" onclick="setHorizon(3)"
+            class="horizon-btn px-3.5 py-1.5 rounded-lg text-xs font-bold bg-unige-sky text-white shadow-sm transition cursor-pointer">
+            3 giorni
+          </button>
+          <button type="button" id="horizon-7" onclick="setHorizon(7)"
+            class="horizon-btn px-3.5 py-1.5 rounded-lg text-xs font-bold text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white transition cursor-pointer">
+            7 giorni
+          </button>
+          <button type="button" id="horizon-10" onclick="setHorizon(10)"
+            class="horizon-btn px-3.5 py-1.5 rounded-lg text-xs font-bold text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white transition cursor-pointer">
+            10 giorni
+          </button>
+        </div>
+      </div>
+
+      <div id="calendarGrid" class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 lg:grid-cols-5 gap-3"></div>
+    </section>
+
+    <!-- Barre di probabilita, indice criticita e link ufficiali -->
+    <section class="glass-surface bg-white/80 dark:bg-slate-900/80 border border-slate-200/80 dark:border-slate-800 rounded-3xl p-5 sm:p-6 shadow-xl space-y-5">
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+        <h2 class="text-base sm:text-lg font-extrabold text-slate-900 dark:text-white">
+          Probabilità &amp; Indice di Criticità Operativa
+        </h2>
+        <span id="selectedDayLabel" class="text-xs font-bold px-3 py-1 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 self-start sm:self-auto">
+          Giorno: --
+        </span>
+      </div>
+
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-5">
+        <!-- Barra 1: Probabilita precipitazioni -->
+        <div class="space-y-2 p-4 rounded-2xl bg-slate-50/90 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-700/70">
+          <div class="flex items-center justify-between text-xs sm:text-sm font-bold">
+            <span>Probabilità massima precipitazioni</span>
+            <span id="probRainValue" class="font-mono text-sky-600 dark:text-sky-400">0%</span>
+          </div>
+          <div class="w-full h-3 rounded-full bg-slate-200 dark:bg-slate-700 overflow-hidden">
+            <div id="probRainBar" class="h-full rounded-full bg-sky-500 transition-all duration-500" style="width: 0%"></div>
+          </div>
+          <p class="text-[11px] text-slate-500 dark:text-slate-400">
+            Stima giornaliera Open-Meteo su Savona (Zona B).
+          </p>
+        </div>
+
+        <!-- Barra 2: Indice criticita meteo-idro -->
+        <div class="space-y-2 p-4 rounded-2xl bg-slate-50/90 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-700/70">
+          <div class="flex items-center justify-between text-xs sm:text-sm font-bold">
+            <span>Indice criticità meteo-idrologica stimato</span>
+            <span id="critIndexValue" class="font-mono text-amber-600 dark:text-amber-400">0%</span>
+          </div>
+          <div class="w-full h-3 rounded-full bg-slate-200 dark:bg-slate-700 overflow-hidden">
+            <div id="critIndexBar" class="h-full rounded-full bg-amber-500 transition-all duration-500" style="width: 0%"></div>
+          </div>
+          <p class="text-[11px] text-slate-500 dark:text-slate-400">
+            Calcolato da pioggia cumulata 24h, intensità max oraria e raffiche di vento.
+          </p>
+        </div>
+      </div>
+
+      <div class="pt-3 border-t border-slate-200/80 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <p class="text-xs text-slate-500 dark:text-slate-400 max-w-2xl">
+          Le allerte ufficiali per Savona (Zona B) sono emesse da ARPAL e Regione Liguria; le chiusure del Campus sono disposte secondo i comunicati ufficiali UniGe.
+        </p>
+        <div class="flex flex-wrap items-center gap-3 text-xs sm:text-sm font-bold">
+          <a href="https://allertaliguria.regione.liguria.it/" target="_blank" rel="noopener noreferrer"
+            class="text-sky-600 dark:text-sky-400 hover:underline">
+            Allerta Liguria ↗
+          </a>
+          <a href="https://www.arpal.liguria.it/" target="_blank" rel="noopener noreferrer"
+            class="text-sky-600 dark:text-sky-400 hover:underline">
+            ARPAL Liguria ↗
+          </a>
+          <a href="https://unige.it/" target="_blank" rel="noopener noreferrer"
+            class="text-sky-600 dark:text-sky-400 hover:underline">
+            UniGe ↗
+          </a>
+        </div>
+      </div>
+    </section>
+
+    <!-- Due grafici Chart.js responsivi -->
+    <section class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+      <div class="glass-surface bg-white/80 dark:bg-slate-900/80 border border-slate-200/80 dark:border-slate-800 rounded-3xl p-5 sm:p-6 shadow-xl">
+        <div class="flex items-center justify-between mb-4">
+          <h2 class="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white">
+            Precipitazioni giornaliere (mm)
+          </h2>
+          <span class="text-xs font-semibold text-slate-500 dark:text-slate-400">Cumulata 24h</span>
+        </div>
+        <div class="relative h-60 w-full">
+          <canvas id="rainChartCanvas"></canvas>
+        </div>
+      </div>
+
+      <div class="glass-surface bg-white/80 dark:bg-slate-900/80 border border-slate-200/80 dark:border-slate-800 rounded-3xl p-5 sm:p-6 shadow-xl">
+        <div class="flex items-center justify-between mb-4">
+          <h2 class="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white">
+            Vento &amp; Raffiche max (km/h)
+          </h2>
+          <span class="text-xs font-semibold text-slate-500 dark:text-slate-400">A 10m</span>
+        </div>
+        <div class="relative h-60 w-full">
+          <canvas id="windChartCanvas"></canvas>
+        </div>
+      </div>
+    </section>
+
+  </div>
+
+  <script>
+    // Coordinate di Savona (Zona B)
+    const SAVONA_LAT = 44.3052;
+    const SAVONA_LON = 8.4810;
+    const THEME_STORAGE_KEY = "unige_savona_dark_mode";
+
+    let forecastDays = [];
+    let selectedDayIdx = 0;
+    let currentHorizon = 3;
+    let isSimulationActive = false;
+    let rainChartInstance = null;
+    let windChartInstance = null;
+
+    // =========================================================================
+    // TEMA SCURO / CHIARO (LOCALSTORAGE)
+    // =========================================================================
+    function initTheme() {
+      const saved = localStorage.getItem(THEME_STORAGE_KEY);
+      const prefersDark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+      const shouldBeDark = saved ? saved === "true" : prefersDark;
+      applyTheme(shouldBeDark, false);
+    }
+
+    function toggleDarkMode() {
+      const isDarkNow = document.documentElement.classList.contains("dark");
+      applyTheme(!isDarkNow, true);
+    }
+
+    function applyTheme(isDark, redrawCharts) {
+      document.documentElement.classList.toggle("dark", isDark);
+      localStorage.setItem(THEME_STORAGE_KEY, String(isDark));
+      document.getElementById("themeIcon").textContent = isDark ? "☀️" : "🌙";
+      document.getElementById("themeLabel").textContent = isDark ? "Modalità chiara" : "Modalità scura";
+      if (redrawCharts && forecastDays.length > 0) {
+        renderCharts();
+      }
+    }
+
+    // =========================================================================
+    // NOTIFICHE IN-APP E BROWSER
+    // =========================================================================
+    function showInAppNotice(message) {
+      const box = document.getElementById("inAppNotice");
+      document.getElementById("inAppNoticeText").textContent = message;
+      box.classList.remove("hidden");
+    }
+
+    function hideInAppNotice() {
+      document.getElementById("inAppNotice").classList.add("hidden");
+    }
+
+    async function handleNotificationPermission() {
+      if (!("Notification" in window)) {
+        showInAppNotice("Questo browser non supporta le notifiche di sistema.");
+        return;
+      }
+      if (Notification.permission === "granted") {
+        updateNotifButton();
+        showInAppNotice("Le notifiche browser sono già attive.");
+        return;
+      }
+      try {
+        const result = await Notification.requestPermission();
+        updateNotifButton();
+        if (result === "granted") {
+          showInAppNotice("Notifiche browser attivate per gli avvisi di allerta su Savona.");
+        } else {
+          showInAppNotice("Permesso notifiche non concesso.");
+        }
+      } catch (err) {
+        showInAppNotice("Impossibile richiedere il permesso notifiche in questo contesto.");
+      }
+    }
+
+    function updateNotifButton() {
+      const label = document.getElementById("notifLabel");
+      if (!("Notification" in window)) {
+        label.textContent = "Non supportate";
+        return;
+      }
+      if (Notification.permission === "granted") {
+        label.textContent = "Notifiche attive";
+      } else if (Notification.permission === "denied") {
+        label.textContent = "Notifiche bloccate";
+      } else {
+        label.textContent = "Notifiche";
+      }
+    }
+
+    // =========================================================================
+    // RECUPERO DATI REALI OPEN-METEO (10 GIORNI)
+    // =========================================================================
+    function computeAlertFromMetrics(rainSum, maxHourlyRain, windGust) {
+      if (rainSum >= 90 || maxHourlyRain >= 35 || windGust >= 90) return "rossa";
+      if (rainSum >= 50 || maxHourlyRain >= 20 || windGust >= 70) return "arancione";
+      if (rainSum >= 20 || maxHourlyRain >= 10 || windGust >= 50) return "gialla";
+      return "verde";
+    }
+
+    async function fetchSavonaWeather(silent = false) {
+      const refreshIcon = document.getElementById("refreshIcon");
+      refreshIcon.classList.add("inline-block", "animate-spin");
+      isSimulationActive = false;
+
+      const endpoint =
+        `https://api.open-meteo.com/v1/forecast?latitude=${SAVONA_LAT}&longitude=${SAVONA_LON}` +
+        `&forecast_days=10&timezone=Europe%2FRome` +
+        `&daily=precipitation_sum,precipitation_probability_max,wind_speed_10m_max,wind_gusts_10m_max,temperature_2m_max,temperature_2m_min` +
+        `&hourly=precipitation,relative_humidity_2m,surface_pressure`;
+
+      try {
+        const response = await fetch(endpoint);
+        if (!response.ok) {
+          throw new Error(`HTTP ${response.status}`);
+        }
+        const data = await response.json();
+        const daily = data.daily;
+        const hourly = data.hourly;
+
+        forecastDays = daily.time.map((dateStr, idx) => {
+          const matchingIndices = hourly.time
+            .map((t, i) => (t.startsWith(dateStr) ? i : -1))
+            .filter(i => i !== -1);
+
+          const maxHourlyRain = matchingIndices.length > 0
+            ? Math.max(...matchingIndices.map(i => Number(hourly.precipitation[i] || 0)))
+            : 0;
+
+          const avgHumidity = matchingIndices.length > 0
+            ? Math.round(
+                matchingIndices.reduce((sum, i) => sum + Number(hourly.relative_humidity_2m[i] || 0), 0) /
+                matchingIndices.length
+              )
+            : 0;
+
+          const avgPressure = matchingIndices.length > 0
+            ? Math.round(
+                matchingIndices.reduce((sum, i) => sum + Number(hourly.surface_pressure[i] || 0), 0) /
+                matchingIndices.length
+              )
+            : 0;
+
+          const rainSum = Number((daily.precipitation_sum[idx] || 0).toFixed(1));
+          const windMax = Math.round(daily.wind_speed_10m_max[idx] || 0);
+          const gustMax = Math.round(daily.wind_gusts_10m_max[idx] || 0);
+          const precipProb = Math.round(daily.precipitation_probability_max[idx] || 0);
+          const tempMax = Math.round(daily.temperature_2m_max[idx] || 0);
+          const tempMin = Math.round(daily.temperature_2m_min[idx] || 0);
+
+          return {
+            date: dateStr,
+            rainSum,
+            maxHourlyRain: Number(maxHourlyRain.toFixed(1)),
+            precipProb,
+            windMax,
+            gustMax,
+            humidity: avgHumidity,
+            pressure: avgPressure,
+            tempMin,
+            tempMax,
+            alert: computeAlertFromMetrics(rainSum, maxHourlyRain, gustMax)
+          };
+        });
+
+        selectedDayIdx = 0;
+        document.getElementById("lastUpdateText").textContent =
+          `Aggiornato alle ${new Date().toLocaleTimeString("it-IT")} • Open-Meteo Savona`;
+
+        renderDashboard();
+        if (!silent) {
+          showInAppNotice("Dati meteo reali per Savona aggiornati con successo.");
+        }
+      } catch (error) {
+        document.getElementById("lastUpdateText").textContent =
+          "Errore nel caricamento dati Open-Meteo. Puoi usare i pulsanti di simulazione.";
+        if (!silent) {
+          showInAppNotice("Impossibile recuperare i dati meteo in questo momento.");
+        }
+      } finally {
+        refreshIcon.classList.remove("animate-spin");
+      }
+    }
+
+    // =========================================================================
+    // SIMULAZIONE E SELETTORE ORIZZONTE (3 / 7 / 10 GIORNI)
+    // =========================================================================
+    function simulateScenario(level) {
+      if (!forecastDays.length) {
+        // Crea un fallback a 10 giorni se la rete fosse assente all'avvio
+        forecastDays = Array.from({ length: 10 }, (_, i) => {
+          const d = new Date();
+          d.setDate(d.getDate() + i);
+          return {
+            date: d.toISOString().slice(0, 10),
+            rainSum: 2.0,
+            maxHourlyRain: 0.8,
+            precipProb: 15,
+            windMax: 18,
+            gustMax: 28,
+            humidity: 68,
+            pressure: 1016,
+            tempMin: 10,
+            tempMax: 15,
+            alert: "verde"
+          };
+        });
+      }
+
+      isSimulationActive = true;
+      const day = forecastDays[selectedDayIdx];
+      day.alert = level;
+
+      if (level === "verde") {
+        day.rainSum = 1.5;
+        day.maxHourlyRain = 0.6;
+        day.gustMax = 26;
+        day.precipProb = 15;
+      } else if (level === "gialla") {
+        day.rainSum = Math.max(day.rainSum, 28.0);
+        day.maxHourlyRain = Math.max(day.maxHourlyRain, 14.0);
+        day.gustMax = Math.max(day.gustMax, 56);
+        day.precipProb = Math.max(day.precipProb, 75);
+      } else if (level === "arancione") {
+        day.rainSum = Math.max(day.rainSum, 62.0);
+        day.maxHourlyRain = Math.max(day.maxHourlyRain, 26.0);
+        day.gustMax = Math.max(day.gustMax, 78);
+        day.precipProb = Math.max(day.precipProb, 90);
+      } else if (level === "rossa") {
+        day.rainSum = Math.max(day.rainSum, 115.0);
+        day.maxHourlyRain = Math.max(day.maxHourlyRain, 42.0);
+        day.gustMax = Math.max(day.gustMax, 98);
+        day.precipProb = 100;
+      }
+
+      document.getElementById("lastUpdateText").textContent =
+        `Modalità simulazione attiva (${level.toUpperCase()}) • ${day.date}`;
+      renderDashboard();
+    }
+
+    function setHorizon(daysCount) {
+      currentHorizon = daysCount;
+      [3, 7, 10].forEach(n => {
+        const btn = document.getElementById(`horizon-${n}`);
+        if (n === daysCount) {
+          btn.className = "horizon-btn px-3.5 py-1.5 rounded-lg text-xs font-bold bg-unige-sky text-white shadow-sm transition cursor-pointer";
+        } else {
+          btn.className = "horizon-btn px-3.5 py-1.5 rounded-lg text-xs font-bold text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white transition cursor-pointer";
+        }
+      });
+
+      if (selectedDayIdx >= currentHorizon) {
+        selectedDayIdx = 0;
+      }
+      renderDashboard();
+    }
+
+    function selectCalendarDay(idx) {
+      selectedDayIdx = idx;
+      renderDashboard();
+    }
+
+    // =========================================================================
+    // RENDER INTERFACCIA, BANNER CHIUSURA CAMPUS, KPI, PROBABILITA & GRAFICI
+    // =========================================================================
+    function getAlertMeta(level) {
+      const map = {
+        verde: {
+          label: "VERDE",
+          isClosed: false,
+          badgeClass: "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300",
+          dotClass: "bg-emerald-500",
+          bannerClass: ""
+        },
+        gialla: {
+          label: "GIALLA",
+          isClosed: true,
+          badgeClass: "bg-amber-100 text-amber-950 dark:bg-amber-950 dark:text-amber-300",
+          dotClass: "bg-amber-500",
+          bannerClass: "bg-amber-400 text-amber-950 border-amber-700"
+        },
+        arancione: {
+          label: "ARANCIONE",
+          isClosed: true,
+          badgeClass: "bg-orange-100 text-orange-950 dark:bg-orange-950 dark:text-orange-300",
+          dotClass: "bg-orange-500",
+          bannerClass: "bg-orange-600 text-white border-orange-900"
+        },
+        rossa: {
+          label: "ROSSA",
+          isClosed: true,
+          badgeClass: "bg-red-100 text-red-950 dark:bg-red-950 dark:text-red-300",
+          dotClass: "bg-red-600",
+          bannerClass: "bg-red-700 text-white border-red-950"
+        }
+      };
+      return map[level] || map.verde;
+    }
+
+    function renderDashboard() {
+      if (!forecastDays.length) return;
+      const cur = forecastDays[selectedDayIdx];
+      const meta = getAlertMeta(cur.alert);
+
+      // Badge stato allerta
+      const statusBadge = document.getElementById("alertStatusBadge");
+      statusBadge.className = `inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full text-xs sm:text-sm font-extrabold ${meta.badgeClass}`;
+      statusBadge.innerHTML = `
+        <span class="w-2.5 h-2.5 rounded-full ${meta.dotClass}"></span>
+        <span>ALLERTA ${meta.label}${isSimulationActive ? " • SIMULATA" : " • STIMA METEO"}</span>
+      `;
+
+      // Banner automatico di chiusura del Campus UniGe di Savona da Allerta Gialla in su
+      const banner = document.getElementById("closureBanner");
+      if (meta.isClosed) {
+        banner.className = `rounded-3xl p-5 sm:p-6 border-2 shadow-2xl alert-pulse transition-all duration-300 ${meta.bannerClass}`;
+        document.getElementById("bannerLevelBadge").textContent = `ALLERTA ${meta.label}`;
+        document.getElementById("bannerDateText").textContent = cur.date;
+        document.getElementById("bannerTitle").textContent =
+          `AVVISO: IL CAMPUS UNIGE DI SAVONA È CHIUSO (ALLERTA ${meta.label})`;
+        document.getElementById("bannerDescription").textContent =
+          `Per la giornata del ${cur.date} su Savona (Zona B) è attiva/stimata un'Allerta ${meta.label}. A partire dall'Allerta Gialla il Campus UniGe di Savona è indicato come CHIUSO.`;
+        banner.classList.remove("hidden");
+
+        if (!isSimulationActive && "Notification" in window && Notification.permission === "granted") {
+          try {
+            new Notification(`Campus UniGe Savona CHIUSO — Allerta ${meta.label}`, {
+              body: `Criticità ${meta.label} su Savona (${cur.date}).`
+            });
+          } catch (e) {
+            // Ignora eventuali blocchi di notifica del browser
+          }
+        }
+      } else {
+        banner.classList.add("hidden");
+      }
+
+      // Aggiornamento 5 KPI Cards
+      document.getElementById("kpiRainSum").textContent = `${cur.rainSum} mm`;
+      document.getElementById("kpiRainHourly").textContent = `Max oraria: ${cur.maxHourlyRain} mm/h`;
+      document.getElementById("kpiPrecipProb").textContent = `${cur.precipProb} %`;
+      document.getElementById("kpiTemps").textContent = `Min ${cur.tempMin}° / Max ${cur.tempMax}°`;
+      document.getElementById("kpiWindMax").textContent = `${cur.windMax} km/h`;
+      document.getElementById("kpiGustMax").textContent = `Raffiche max: ${cur.gustMax} km/h`;
+      document.getElementById("kpiHumidity").textContent = `${cur.humidity} %`;
+      document.getElementById("kpiPressure").textContent = `Pressione: ${cur.pressure} hPa`;
+
+      const kpiCampus = document.getElementById("kpiCampusStatus");
+      kpiCampus.textContent = meta.isClosed ? "CHIUSO" : "APERTO";
+      kpiCampus.className = meta.isClosed
+        ? "text-2xl font-black mt-1.5 text-red-600 dark:text-red-400"
+        : "text-2xl font-black mt-1.5 text-emerald-600 dark:text-emerald-400";
+
+      // Barre di probabilita e indice criticita
+      const critIndex = Math.min(
+        100,
+        Math.round(cur.rainSum * 1.1 + cur.maxHourlyRain * 2.2 + cur.gustMax * 0.55)
+      );
+      document.getElementById("selectedDayLabel").textContent = `Giorno selezionato: ${cur.date}`;
+      document.getElementById("probRainValue").textContent = `${cur.precipProb}%`;
+      document.getElementById("probRainBar").style.width = `${cur.precipProb}%`;
+      document.getElementById("critIndexValue").textContent = `${critIndex}%`;
+      document.getElementById("critIndexBar").style.width = `${critIndex}%`;
+
+      renderCalendarGrid();
+      renderCharts();
+    }
+
+    function renderCalendarGrid() {
+      const grid = document.getElementById("calendarGrid");
+      grid.innerHTML = "";
+
+      forecastDays.slice(0, currentHorizon).forEach((day, idx) => {
+        const dt = new Date(`${day.date}T12:00:00`);
+        const weekday = idx === 0
+          ? "Oggi"
+          : dt.toLocaleDateString("it-IT", { weekday: "short" }).toUpperCase();
+        const formattedDate = dt.toLocaleDateString("it-IT", {
+          day: "2-digit",
+          month: "short"
+        });
+        const meta = getAlertMeta(day.alert);
+        const isSelected = idx === selectedDayIdx;
+
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.onclick = () => selectCalendarDay(idx);
+        btn.className =
+          `text-left p-3.5 rounded-2xl border transition cursor-pointer flex flex-col justify-between gap-2 ` +
+          (isSelected
+            ? "bg-sky-50/95 dark:bg-sky-950/60 border-unige-sky dark:border-sky-400 ring-2 ring-sky-400/50 shadow-md"
+            : "bg-slate-50/80 dark:bg-slate-800/50 border-slate-200/80 dark:border-slate-700/70 hover:border-sky-400");
+
+        btn.innerHTML = `
+          <div class="flex items-center justify-between text-xs font-extrabold">
+            <span class="text-slate-500 dark:text-slate-400">${weekday}</span>
+            <span class="text-slate-900 dark:text-white">${formattedDate}</span>
+          </div>
+          <div class="text-xs font-semibold text-slate-600 dark:text-slate-300">
+            ${day.rainSum} mm • ${day.tempMin}°/${day.tempMax}°
+          </div>
+          <div class="flex items-center justify-between pt-1 border-t border-slate-200/70 dark:border-slate-700/70">
+            <span class="text-[10px] font-black px-2 py-0.5 rounded-md ${meta.badgeClass}">${meta.label}</span>
+            <span class="text-[10px] font-extrabold ${meta.isClosed ? "text-red-600 dark:text-red-400" : "text-emerald-600 dark:text-emerald-400"}">
+              ${meta.isClosed ? "CHIUSO" : "APERTO"}
+            </span>
+          </div>
+        `;
+        grid.appendChild(btn);
+      });
+    }
+
+    function renderCharts() {
+      const slice = forecastDays.slice(0, currentHorizon);
+      const labels = slice.map(d => d.date.slice(5));
+      const rainValues = slice.map(d => d.rainSum);
+      const windValues = slice.map(d => d.windMax);
+      const gustValues = slice.map(d => d.gustMax);
+
+      const isDark = document.documentElement.classList.contains("dark");
+      const tickColor = isDark ? "#cbd5e1" : "#334155";
+      const gridColor = isDark ? "rgba(148, 163, 184, 0.15)" : "rgba(100, 116, 139, 0.16)";
+
+      if (rainChartInstance) rainChartInstance.destroy();
+      if (windChartInstance) windChartInstance.destroy();
+
+      const rainCtx = document.getElementById("rainChartCanvas").getContext("2d");
+      rainChartInstance = new Chart(rainCtx, {
+        type: "bar",
+        data: {
+          labels,
+          datasets: [{
+            label: "Precipitazioni (mm)",
+            data: rainValues,
+            backgroundColor: slice.map((_, idx) =>
+              idx === selectedDayIdx ? "#0284C7" : "rgba(14, 165, 233, 0.52)"
+            ),
+            borderColor: "#0284C7",
+            borderWidth: 1,
+            borderRadius: 8
+          }]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          onClick: (_, elements) => {
+            if (elements && elements.length > 0) {
+              selectCalendarDay(elements[0].index);
+            }
+          },
+          plugins: {
+            legend: { labels: { color: tickColor, font: { family: "Inter", weight: "600" } } }
+          },
+          scales: {
+            x: { ticks: { color: tickColor }, grid: { display: false } },
+            y: { beginAtZero: true, ticks: { color: tickColor }, grid: { color: gridColor } }
+          }
+        }
+      });
+
+      const windCtx = document.getElementById("windChartCanvas").getContext("2d");
+      windChartInstance = new Chart(windCtx, {
+        type: "line",
+        data: {
+          labels,
+          datasets: [
+            {
+              label: "Vento max (km/h)",
+              data: windValues,
+              borderColor: "#0EA5E9",
+              backgroundColor: "rgba(14, 165, 233, 0.15)",
+              tension: 0.35,
+              borderWidth: 2.5
+            },
+            {
+              label: "Raffiche max (km/h)",
+              data: gustValues,
+              borderColor: "#F97316",
+              backgroundColor: "rgba(249, 115, 22, 0.15)",
+              tension: 0.35,
+              borderWidth: 2.5
+            }
+          ]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          onClick: (_, elements) => {
+            if (elements && elements.length > 0) {
+              selectCalendarDay(elements[0].index);
+            }
+          },
+          plugins: {
+            legend: { labels: { color: tickColor, font: { family: "Inter", weight: "600" } } }
+          },
+          scales: {
+            x: { ticks: { color: tickColor }, grid: { display: false } },
+            y: { beginAtZero: true, ticks: { color: tickColor }, grid: { color: gridColor } }
+          }
+        }
+      });
+    }
+
+    // =========================================================================
+    // INIZIALIZZAZIONE
+    // =========================================================================
+    window.addEventListener("DOMContentLoaded", () => {
+      initTheme();
+      updateNotifButton();
+      fetchSavonaWeather(true);
+    });
+  </script>
+</body>
+</html>
